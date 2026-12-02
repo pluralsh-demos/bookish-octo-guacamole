@@ -1,0 +1,16 @@
+apiVersion: v2
+name: heist
+description: Heist — a beginner-friendly browser card game (memory + bluffing, lowest total wins), served as a static site by unprivileged nginx.
+type: application
+version: 0.1.0
+# The image is tagged `latest` and with the short git SHA by CI; see values.yaml `image.tag`.
+appVersion: "latest"
+home: https://github.com/pluralsh-demos/bookish-octo-guacamole
+sources:
+  - https://github.com/pluralsh-demos/bookish-octo-guacamole
+keywords:
+  - game
+  - cards
+  - static-site
+maintainers:
+  - name: pluralsh-demos

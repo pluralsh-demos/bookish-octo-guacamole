@@ -1,0 +1,55 @@
+# Deploys the Helm chart at charts/heist (default branch) as a Plural service.
+# Apply to the Plural management cluster alongside git-repository.yaml.
+#
+# ⚠️ PLACEHOLDERS — replace every value marked "PLACEHOLDER" before applying:
+#   <TARGET_CLUSTER>   handle of the Plural cluster to deploy to (e.g. ekslab-dev / ekslab-prod)
+#   <TARGET_NAMESPACE> namespace for the game (e.g. heist)
+#   <INGRESS_HOST>     public hostname for the game (e.g. heist.<your-domain>)
+apiVersion: deployments.plural.sh/v1alpha1
+kind: ServiceDeployment
+metadata:
+  name: heist
+  namespace: infra
+spec:
+  name: heist
+  namespace: "<TARGET_NAMESPACE>" # PLACEHOLDER
+  repositoryRef:
+    kind: GitRepository
+    name: heist
+    namespace: infra
+  git:
+    ref: main
+    folder: charts/heist # contains Chart.yaml, so Plural renders it with Helm
+  helm:
+    # Inline overrides for charts/heist/values.yaml
+    values:
+      image:
+        repository: ghcr.io/pluralsh-demos/bookish-octo-guacamole
+        # Tracks the newest image from CI. For reproducible rollouts, pin a short commit SHA tag
+        # (and set pullPolicy: IfNotPresent).
+        tag: latest
+        pullPolicy: Always
+      # Uncomment if the GHCR package is private (see README "Private image" section).
+      # imagePullSecrets:
+      #   - name: ghcr-pull
+      replicaCount: 2
+      ingress:
+        enabled: true
+        # The ekslab fleet serves the `nginx` class via Traefik and has a `letsencrypt-prod` ClusterIssuer
+        # (verified on the mgmt cluster only; confirm for the target cluster).
+        className: nginx
+        annotations:
+          cert-manager.io/cluster-issuer: letsencrypt-prod
+        hosts:
+          - host: "<INGRESS_HOST>" # PLACEHOLDER
+            paths:
+              - path: /
+                pathType: Prefix
+        tls:
+          - secretName: heist-tls
+            hosts:
+              - "<INGRESS_HOST>" # PLACEHOLDER
+  clusterRef:
+    kind: Cluster
+    name: "<TARGET_CLUSTER>" # PLACEHOLDER
+    namespace: infra

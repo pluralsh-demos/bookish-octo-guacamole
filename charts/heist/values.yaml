@@ -1,0 +1,109 @@
+# Default values for the heist chart.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/pluralsh-demos/bookish-octo-guacamole
+  # Overrides the image tag (defaults to the chart appVersion, "latest").
+  # For reproducible deploys pin this to a short commit SHA pushed by CI, e.g. "a1b2c3d".
+  tag: ""
+  # "Always" is sensible while tracking `latest`; use IfNotPresent when pinning a SHA tag.
+  pullPolicy: Always
+
+# Needed only if the GHCR package is private, e.g. [{ name: ghcr-pull }]. See README.
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  # The app never talks to the Kubernetes API.
+  automount: false
+  annotations: {}
+  # If not set and create is true, a name is generated using the fullname template.
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  # uid/gid of the "nginx" user in nginxinc/nginx-unprivileged
+  runAsUser: 101
+  runAsGroup: 101
+  fsGroup: 101
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 101
+  capabilities:
+    drop:
+      - ALL
+
+# Writable emptyDirs for nginx's pid file and temp/cache dirs (root filesystem is read-only).
+writableDirs:
+  - /tmp
+  - /var/cache/nginx
+
+containerPort: 8080
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+    # cert-manager.io/cluster-issuer: letsencrypt-prod
+  hosts:
+    - host: heist.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: heist-tls
+  #    hosts:
+  #      - heist.example.com
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 3
+  periodSeconds: 15
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  initialDelaySeconds: 1
+  periodSeconds: 5
+  timeoutSeconds: 2
+  failureThreshold: 3
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70
+  # targetMemoryUtilizationPercentage: 80
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
