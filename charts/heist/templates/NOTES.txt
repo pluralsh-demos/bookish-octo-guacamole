@@ -1,0 +1,28 @@
+🃏 Heist is deployed! ({{ include "heist.image" . }})
+
+{{- if .Values.ingress.enabled }}
+
+Open the game at:
+{{- range $host := .Values.ingress.hosts }}
+  {{- range .paths }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
+  {{- end }}
+{{- end }}
+{{- else if contains "NodePort" .Values.service.type }}
+
+  export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "heist.fullname" . }})
+  export NODE_IP=$(kubectl get nodes --namespace {{ .Release.Namespace }} -o jsonpath="{.items[0].status.addresses[0].address}")
+  echo http://$NODE_IP:$NODE_PORT
+{{- else if contains "LoadBalancer" .Values.service.type }}
+
+  It may take a few minutes for the LoadBalancer IP to be available:
+  kubectl get --namespace {{ .Release.Namespace }} svc -w {{ include "heist.fullname" . }}
+{{- else }}
+
+Play locally with a port-forward:
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "heist.fullname" . }} 8080:{{ .Values.service.port }}
+  open http://localhost:8080
+{{- end }}
+
+Health check: GET /healthz
+Run `helm test {{ .Release.Name }} -n {{ .Release.Namespace }}` to verify the service responds.

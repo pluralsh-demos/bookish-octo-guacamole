@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.github
+.vite
+coverage
+charts
+deploy
+*.md
+Dockerfile
+.dockerignore
+.playwright-mcp
+*.log
+*.local
+*.tgz

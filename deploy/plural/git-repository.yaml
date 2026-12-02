@@ -1,0 +1,10 @@
+# Registers this (public) repository with Plural CD so services can be sourced from it.
+# Apply to the Plural management cluster, e.g. by adding it to your infra repo's bootstrap folder.
+apiVersion: deployments.plural.sh/v1alpha1
+kind: GitRepository
+metadata:
+  name: heist
+  namespace: infra
+spec:
+  # Public repo: HTTPS needs no credentials. For a private fork, use an SSH url plus a connectionRef / credentials.
+  url: https://github.com/pluralsh-demos/bookish-octo-guacamole.git
