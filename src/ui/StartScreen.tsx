@@ -1,5 +1,6 @@
 import { makeCard } from '../engine';
 import { Card } from './Card';
+import { PERSONAS } from './personas';
 
 interface StartScreenProps {
   bots: number;
@@ -19,6 +20,7 @@ export function StartScreen({ bots, easyMode, onBots, onEasyMode, onContinue }: 
           <Card card={makeCard(1, 'S')} faceUp size="md" />
         </div>
         <h1 className="start__title">HEIST</h1>
+        <p className="start__tag">💰 Steal the low cards. Bluff your rivals. Call the HEIST. 🚨</p>
         <p className="lead">
           The memory + bluffing card game where the <strong>lowest total wins</strong>.
         </p>
@@ -43,6 +45,20 @@ export function StartScreen({ bots, easyMode, onBots, onEasyMode, onContinue }: 
         </div>
       </fieldset>
 
+      <div className="crew" aria-label="Your rivals">
+        <span className="muted small">Your rivals tonight:</span>
+        <div className="crew__list">
+          {PERSONAS.slice(1, bots + 1).map((p) => (
+            <span className="crew__member" key={p.name} style={{ borderColor: p.color }}>
+              <span className="avatar" style={{ background: p.color }}>
+                {p.avatar}
+              </span>
+              {p.name}
+            </span>
+          ))}
+        </div>
+      </div>
+
       <label className="toggle">
         <input type="checkbox" checked={easyMode} onChange={(e) => onEasyMode(e.target.checked)} />
         <span className="toggle__track" aria-hidden />
@@ -54,7 +70,7 @@ export function StartScreen({ bots, easyMode, onBots, onEasyMode, onContinue }: 
       </label>
 
       <button type="button" className="btn btn--primary btn--big" onClick={onContinue}>
-        Continue to the rules →
+        Let's plan the heist →
       </button>
     </main>
   );

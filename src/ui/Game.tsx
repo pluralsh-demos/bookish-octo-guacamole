@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type Dispatch, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type Dispatch, type ReactNode } from 'react';
 import {
   botDecide,
   canCallHeist,
@@ -18,12 +18,17 @@ import {
 } from '../engine';
 import { Card } from './Card';
 import { Legend } from './Legend';
+import { botBubbles, PERSONAS } from './personas';
 import { RoundOver } from './RoundOver';
+import { isMuted, setMuted, sfx } from './sound';
+import { ScoreTable, Standings } from './Standings';
 
 export const HUMAN = 0;
 export const BOT_STEP_MS = 1000;
 const START_PEEK_MS = 5000;
 const REVEAL_MS = 3000;
+const ALARM_MS = 1600;
+const SPLASH_MS = 1400;
 
 type Pick = null | 'takeDiscard' | 'swapDrawn';
 
@@ -43,7 +48,6 @@ function touched(e: LogEvent | undefined): SlotRef[] {
   switch (e.kind) {
     case 'takeDiscard':
     case 'swapDrawn':
-      return [{ player: e.player, slot: e.slot }];
     case 'peek':
       return [{ player: e.player, slot: e.slot }];
     case 'spy':
@@ -55,22 +59,82 @@ function touched(e: LogEvent | undefined): SlotRef[] {
   }
 }
 
+function playFor(e: LogEvent | undefined) {
+  if (!e) return;
+  switch (e.kind) {
+    case 'roundStart':
+      return sfx.deal();
+    case 'drawDeck':
+      return sfx.draw();
+    case 'takeDiscard':
+    case 'swapDrawn':
+    case 'swap':
+      return sfx.swap();
+    case 'discardDrawn':
+      return e.power ? sfx.power() : sfx.discard();
+    case 'peek':
+    case 'spy':
+      return sfx.flip();
+    case 'heist':
+      return sfx.heist();
+    case 'roundEnd':
+      return e.result.winners.includes(HUMAN) ? sfx.win() : sfx.lose();
+    default:
+      return;
+  }
+}
+
 const same = (a: SlotRef, b: SlotRef) => a.player === b.player && a.slot === b.slot;
 
 export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, paused }: GameProps) {
   const [pick, setPick] = useState<Pick>(null);
   const [ownSwapSlot, setOwnSwapSlot] = useState<number | null>(null);
   const [expiredReveal, setExpiredReveal] = useState<number | null>(null);
+  const [alarmDone, setAlarmDone] = useState(-1);
+  const [splashDone, setSplashDone] = useState(-1);
+  const [muted, setMutedState] = useState(isMuted());
 
   const me = state.players[HUMAN];
   const current = state.players[state.current];
   const myTurn = state.current === HUMAN && ['turn', 'drawn', 'power'].includes(state.phase);
   const roundDone = state.phase === 'roundOver' || state.phase === 'matchOver';
+  const inPlay = ['turn', 'drawn', 'power'].includes(state.phase);
   const reveal =
     state.reveal && state.reveal.viewer === HUMAN && expiredReveal !== state.reveal.id ? state.reveal : null;
   const seen = useMemo(() => new Set(state.seen[HUMAN]), [state.seen]);
-  const lastEvent = state.log[state.log.length - 1];
+  const logLen = state.log.length;
+  const lastEvent = state.log[logLen - 1];
   const highlights = touched(lastEvent);
+  const alarm = lastEvent?.kind === 'heist' && alarmDone !== logLen;
+  const splash = state.phase === 'startPeek' && splashDone !== state.round;
+  const bubbles = useMemo(
+    () => botBubbles(lastEvent, logLen, state.players.length),
+    [lastEvent, logLen, state.players.length],
+  );
+  const attacked =
+    (lastEvent?.kind === 'swap' || lastEvent?.kind === 'spy') &&
+    lastEvent.target.player === HUMAN &&
+    lastEvent.player !== HUMAN;
+
+  // Sound for every new event.
+  useEffect(() => {
+    playFor(lastEvent);
+  }, [logLen, lastEvent]);
+
+  // HEIST alarm overlay.
+  useEffect(() => {
+    if (lastEvent?.kind !== 'heist') return;
+    const t = setTimeout(() => setAlarmDone(logLen), ALARM_MS);
+    return () => clearTimeout(t);
+  }, [lastEvent, logLen]);
+
+  // "Round N" splash.
+  useEffect(() => {
+    if (state.phase !== 'startPeek') return;
+    const round = state.round;
+    const t = setTimeout(() => setSplashDone(round), SPLASH_MS);
+    return () => clearTimeout(t);
+  }, [state.phase, state.round]);
 
   // Hide private reveals after their timeout.
   useEffect(() => {
@@ -87,15 +151,15 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
     return () => clearTimeout(t);
   }, [state.phase, state.round, dispatch, paused]);
 
-  // Bots take one step about every second. They wait while you look at a revealed card.
+  // Bots take one step about every second. They wait while you look at a revealed card or the alarm rings.
   useEffect(() => {
-    if (paused || !current?.isBot || !['turn', 'drawn', 'power'].includes(state.phase) || reveal) return;
+    if (paused || !current?.isBot || !['turn', 'drawn', 'power'].includes(state.phase) || reveal || alarm) return;
     const t = setTimeout(() => {
       const action = botDecide(state, state.current);
       if (action) dispatch(action);
     }, BOT_STEP_MS);
     return () => clearTimeout(t);
-  }, [state, current, dispatch, paused, reveal]);
+  }, [state, current, dispatch, paused, reveal, alarm]);
 
   const isRevealed = (ref: SlotRef) => roundDone || (reveal?.slots.some((s) => same(s, ref)) ?? false);
 
@@ -104,6 +168,12 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
     setPick(null);
     setOwnSwapSlot(null);
     dispatch(a);
+  };
+
+  const toggleMute = () => {
+    setMuted(!muted);
+    setMutedState(!muted);
+    if (muted) sfx.click();
   };
 
   // --- what can be clicked right now ---------------------------------------------------
@@ -115,7 +185,11 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
     if (pick === 'takeDiscard') return () => act({ type: 'TAKE_DISCARD', player: HUMAN, slot });
     if (pick === 'swapDrawn') return () => act({ type: 'SWAP_DRAWN', player: HUMAN, slot });
     if (power === 'peek') return () => act({ type: 'USE_PEEK', player: HUMAN, slot });
-    if (swapPower) return () => setOwnSwapSlot(slot);
+    if (swapPower)
+      return () => {
+        sfx.click();
+        setOwnSwapSlot(slot);
+      };
     return undefined;
   };
 
@@ -131,33 +205,37 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
     const card = state.players[ref.player].hand[ref.slot];
     const faceUp = isRevealed(ref);
     const known = easyMode && seen.has(card.id) ? cardValue(card) : null;
+    const dealDelay = (ref.slot * state.players.length + ref.player) * 0.07;
     return (
-      <Card
-        key={ref.slot}
-        card={card}
-        faceUp={faceUp}
-        knownValue={known}
-        onClick={onClick}
-        size={size}
-        slotNumber={ref.slot + 1}
-        selected={ref.player === HUMAN && ownSwapSlot === ref.slot && swapPower}
-        highlight={!roundDone && highlights.some((h) => same(h, ref))}
-        protectedCard={!roundDone && state.heistCaller === ref.player}
-      />
+      <span key={`r${state.round}-${ref.slot}`} className="deal" style={{ '--d': `${dealDelay}s` } as CSSProperties}>
+        <Card
+          key={`${card.id}-${faceUp ? 'up' : 'down'}`}
+          card={card}
+          faceUp={faceUp}
+          knownValue={known}
+          onClick={onClick}
+          size={size}
+          slotNumber={ref.slot + 1}
+          selected={ref.player === HUMAN && ownSwapSlot === ref.slot && swapPower}
+          highlight={!roundDone && highlights.some((h) => same(h, ref))}
+          protectedCard={!roundDone && state.heistCaller === ref.player}
+        />
+      </span>
     );
   };
 
   // --- instruction + actions ------------------------------------------------------------
   const top = state.discard[state.discard.length - 1];
+  const under = state.discard.slice(-3, -1);
   const drawn = state.drawn;
   const drawnP = drawn ? powerForCard(drawn) : null;
   const usablePower = drawnPower(state);
 
-  let instruction: string;
+  let instruction: ReactNode;
   let buttons: ReactNode = null;
 
   if (state.phase === 'startPeek') {
-    instruction = 'Memorise your two leftmost cards! They flip back in 5 seconds…';
+    instruction = '🧠 Memorise your two leftmost cards! They flip back in 5 seconds…';
     buttons = (
       <button type="button" className="btn" onClick={() => dispatch({ type: 'BEGIN_PLAY' })}>
         I've got them — start playing
@@ -166,21 +244,38 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
   } else if (roundDone) {
     instruction = 'Round over — all cards revealed.';
   } else if (!myTurn) {
-    instruction =
-      state.phase === 'drawn'
-        ? `${current.name} is deciding what to do with the card they drew…`
-        : state.phase === 'power'
-          ? `${current.name} is using ${POWERS[state.pendingPower!].icon} ${POWERS[state.pendingPower!].name}…`
-          : `${current.name} is thinking…`;
+    const who = (
+      <>
+        {PERSONAS[state.current].avatar} {current.name}
+      </>
+    );
+    instruction = (
+      <>
+        {state.phase === 'drawn' ? (
+          <>{who} is deciding what to do with their card</>
+        ) : state.phase === 'power' ? (
+          <>
+            {who} is using {POWERS[state.pendingPower!].icon} {POWERS[state.pendingPower!].name}
+          </>
+        ) : (
+          <>{who} is thinking</>
+        )}
+        <span className="dots" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </span>
+      </>
+    );
   } else if (pick === 'takeDiscard') {
-    instruction = `Click one of YOUR cards to swap with the ${cardLabel(top)}. Your old card goes on the discard pile.`;
+    instruction = `👇 Click one of YOUR cards to swap with the ${cardLabel(top)}. Your old card goes on the discard pile.`;
     buttons = (
       <button type="button" className="btn" onClick={() => setPick(null)}>
         Cancel
       </button>
     );
   } else if (pick === 'swapDrawn') {
-    instruction = `Click one of YOUR cards to replace with the ${cardLabel(drawn!)}.`;
+    instruction = `👇 Click one of YOUR cards to replace with the ${cardLabel(drawn!)}.`;
     buttons = (
       <button type="button" className="btn" onClick={() => setPick(null)}>
         Cancel
@@ -189,8 +284,8 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
   } else if (state.phase === 'turn') {
     instruction =
       state.heistCaller !== null
-        ? `Your FINAL turn — ${state.players[state.heistCaller].name} called HEIST! Pick one action.`
-        : 'Your turn! Pick ONE action.';
+        ? `⏳ Your FINAL turn — ${state.players[state.heistCaller].name} called HEIST! Pick one action.`
+        : '✨ Your turn! Pick ONE action.';
     buttons = (
       <>
         {isLegal(state, { type: 'DRAW_DECK', player: HUMAN }) && (
@@ -199,12 +294,23 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
           </button>
         )}
         {top && (
-          <button type="button" className="btn" onClick={() => setPick('takeDiscard')}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              sfx.click();
+              setPick('takeDiscard');
+            }}
+          >
             Take the {cardLabel(top)} ({cardValue(top)}) from the discard pile
           </button>
         )}
         {canCallHeist(state, HUMAN) && (
-          <button type="button" className="btn btn--danger" onClick={() => act({ type: 'CALL_HEIST', player: HUMAN })}>
+          <button
+            type="button"
+            className="btn btn--danger btn--heist"
+            onClick={() => act({ type: 'CALL_HEIST', player: HUMAN })}
+          >
             🚨 Call HEIST! (I think my total is lowest)
           </button>
         )}
@@ -214,7 +320,14 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
     instruction = `You drew the ${describeCard(drawn)}. Keep it or discard it?`;
     buttons = (
       <>
-        <button type="button" className="btn btn--primary" onClick={() => setPick('swapDrawn')}>
+        <button
+          type="button"
+          className="btn btn--primary"
+          onClick={() => {
+            sfx.click();
+            setPick('swapDrawn');
+          }}
+        >
           Swap with one of your cards
         </button>
         <button
@@ -251,14 +364,24 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
 
   const opponents = state.players.filter((p) => p.id !== HUMAN);
   const recentLog = state.log.slice(-40).reverse();
+  const tickerText = lastEvent ? describeEvent(lastEvent, HUMAN, state.players) : '';
 
   return (
-    <div className="game">
+    <div className={`game ${alarm ? 'game--alarm' : ''}`}>
       <header className="topbar">
         <div className="topbar__title">
-          <strong>HEIST</strong> <span className="muted">Round {state.round}</span>
+          <span className="logo">💰 HEIST</span>
         </div>
         <div className="topbar__actions">
+          <button
+            type="button"
+            className="btn btn--small btn--icon"
+            onClick={toggleMute}
+            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
+            title={muted ? 'Sound off' : 'Sound on'}
+          >
+            {muted ? '🔇' : '🔊'}
+          </button>
           <button type="button" className="btn btn--small" onClick={onRules}>
             📖 Rules
           </button>
@@ -268,6 +391,8 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
         </div>
       </header>
 
+      <Standings state={state} />
+
       {state.heistCaller !== null && !roundDone && (
         <div className="banner banner--heist" role="status">
           🚨 {state.heistCaller === HUMAN ? 'You' : state.players[state.heistCaller].name} called HEIST! Everyone else
@@ -276,39 +401,90 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
       )}
 
       <div className="game__main">
-        <section className={`opponents opponents--${opponents.length}`}>
-          {opponents.map((p) => (
-            <div
-              key={p.id}
-              className={`seat ${state.current === p.id && !roundDone ? 'seat--active' : ''} ${state.heistCaller === p.id ? 'seat--caller' : ''}`}
-            >
-              <div className="seat__name">
-                🤖 {p.name} <span className="seat__score">{p.score} pts</span>
-                {state.current === p.id && !roundDone && <span className="seat__turn">their turn</span>}
-              </div>
-              <div className="hand hand--small">
-                {p.hand.map((_, slot) => renderSlot({ player: p.id, slot }, oppClick({ player: p.id, slot }), 'sm'))}
-              </div>
-            </div>
-          ))}
-        </section>
+        <div className="table">
+          <section className={`opponents opponents--${opponents.length}`}>
+            {opponents.map((p) => {
+              const active = state.current === p.id && inPlay;
+              return (
+                <div
+                  key={p.id}
+                  className={`seat ${active ? 'seat--active' : ''} ${state.heistCaller === p.id ? 'seat--caller' : ''}`}
+                  style={{ '--seat-color': PERSONAS[p.id].color } as CSSProperties}
+                >
+                  {bubbles[p.id] && (
+                    <div className="bubble" key={logLen}>
+                      {bubbles[p.id]}
+                    </div>
+                  )}
+                  <div className="seat__name">
+                    <span className={`avatar ${active ? 'avatar--active' : ''}`}>{PERSONAS[p.id].avatar}</span>
+                    {p.name}
+                    {active && <span className="seat__turn">their turn</span>}
+                  </div>
+                  <div className="hand hand--small">
+                    {p.hand.map((_, slot) =>
+                      renderSlot({ player: p.id, slot }, oppClick({ player: p.id, slot }), 'sm'),
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </section>
 
-        <section className="table-center">
-          <div className="pile">
-            <Card size="md" label={`Deck, ${state.deck.length} cards`} />
-            <span className="pile__label">Deck ({state.deck.length})</span>
-          </div>
-          {drawn && !roundDone && (
-            <div className="pile pile--drawn">
-              <Card card={drawn} faceUp={state.current === HUMAN} size="md" highlight />
-              <span className="pile__label">{state.current === HUMAN ? 'You drew' : `${current.name} drew`}</span>
+          <section className="table-center">
+            <div className="pile">
+              <div className="deck-stack">
+                <Card size="md" label={`Deck, ${state.deck.length} cards`} />
+              </div>
+              <span className="pile__label">Deck ({state.deck.length})</span>
             </div>
-          )}
-          <div className="pile">
-            {top ? <Card card={top} faceUp size="md" /> : <div className="card card--md card--empty" />}
-            <span className="pile__label">Discard pile</span>
-          </div>
-        </section>
+            {drawn && !roundDone && (
+              <div className="pile pile--drawn" key={`drawn-${logLen}`}>
+                <Card card={drawn} faceUp={state.current === HUMAN} size="md" highlight />
+                <span className="pile__label">
+                  {state.current === HUMAN ? 'You drew' : `${PERSONAS[state.current].avatar} drew`}
+                </span>
+              </div>
+            )}
+            <div className="pile">
+              <div className="discard-stack">
+                {under.map((c, i) => (
+                  <span key={c.id} className={`discard-under discard-under--${i}`}>
+                    <Card card={c} faceUp size="md" />
+                  </span>
+                ))}
+                {top ? (
+                  <Card key={top.id} card={top} faceUp size="md" />
+                ) : (
+                  <div className="card card--md card--empty" />
+                )}
+              </div>
+              <span className="pile__label">Discard pile</span>
+            </div>
+            {tickerText && !roundDone && (
+              <div className="ticker" key={logLen} aria-hidden>
+                {tickerText}
+              </div>
+            )}
+          </section>
+
+          <section
+            className={`seat seat--me ${myTurn ? 'seat--active' : ''} ${state.heistCaller === HUMAN ? 'seat--caller' : ''} ${attacked ? 'seat--attacked' : ''}`}
+          >
+            {myTurn && <div className="your-turn">YOUR TURN</div>}
+            <div className="seat__name">
+              <span className="avatar avatar--me">{PERSONAS[HUMAN].avatar}</span> You
+            </div>
+            <div className="hand">
+              {me.hand.map((_, slot) => renderSlot({ player: HUMAN, slot }, ownClick(slot), 'lg'))}
+            </div>
+            {reveal && reveal.reason !== 'start' && (
+              <div className="reveal-note" role="status">
+                👀 {POWERS[reveal.reason].name}: showing for 3 seconds…
+              </div>
+            )}
+          </section>
+        </div>
 
         {myTurn && state.phase === 'drawn' && drawnP && (
           <div className="callout" role="note">
@@ -329,23 +505,7 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
           </div>
         )}
 
-        <section
-          className={`seat seat--me ${myTurn ? 'seat--active' : ''} ${state.heistCaller === HUMAN ? 'seat--caller' : ''}`}
-        >
-          <div className="seat__name">
-            🙂 You <span className="seat__score">{me.score} pts</span>
-          </div>
-          <div className="hand">
-            {me.hand.map((_, slot) => renderSlot({ player: HUMAN, slot }, ownClick(slot), 'lg'))}
-          </div>
-          {reveal && reveal.reason !== 'start' && (
-            <div className="reveal-note" role="status">
-              👀 {POWERS[reveal.reason].name}: showing for 3 seconds…
-            </div>
-          )}
-        </section>
-
-        <section className="actions" aria-live="polite">
+        <section className={`actions ${myTurn ? 'actions--mine' : ''}`} aria-live="polite">
           <p className="actions__instruction">{instruction}</p>
           <div className="actions__buttons">{buttons}</div>
           {state.phase === 'startPeek' && <div className="timer" key={state.round} />}
@@ -353,10 +513,10 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
       </div>
 
       <div className="game__side">
+        <ScoreTable state={state} />
         <Legend />
-
         <section className="log" aria-label="Action log">
-          <h2>What's happening</h2>
+          <h2>📜 What's happening</h2>
           <ol>
             {recentLog.map((e, i) => (
               <li key={state.log.length - i} className={i === 0 ? 'log__latest' : ''}>
@@ -364,10 +524,25 @@ export function Game({ state, dispatch, easyMode, onRules, onQuit, onPlayAgain, 
               </li>
             ))}
           </ol>
-          <p className="muted small">{state.deck.length} cards left in the deck · First to 100 points loses.</p>
         </section>
       </div>
 
+      {splash && (
+        <div className="splash" aria-hidden>
+          <div className="splash__text">
+            Round {state.round}
+            <small>Deal! 🃏</small>
+          </div>
+        </div>
+      )}
+      {alarm && lastEvent?.kind === 'heist' && (
+        <div className="alarm" aria-hidden>
+          <div className="alarm__text">
+            🚨 HEIST! 🚨
+            <small>{lastEvent.player === HUMAN ? 'You' : state.players[lastEvent.player].name} called it</small>
+          </div>
+        </div>
+      )}
       {roundDone && (
         <RoundOver state={state} onNext={() => dispatch({ type: 'NEXT_ROUND' })} onPlayAgain={onPlayAgain} />
       )}

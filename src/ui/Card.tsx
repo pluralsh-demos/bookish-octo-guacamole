@@ -66,7 +66,7 @@ export function Card({
     </>
   ) : (
     <>
-      <span className="card__monogram">H</span>
+      <span className="card__monogram">$</span>
       {knownValue != null && (
         <span className="card__known" title="Last value you saw">
           {knownValue}

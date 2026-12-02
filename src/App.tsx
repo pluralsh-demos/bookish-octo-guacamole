@@ -2,6 +2,7 @@ import { useReducer, useState } from 'react';
 import { createMatch, reducer } from './engine';
 import { Game } from './ui/Game';
 import { Rules } from './ui/Rules';
+import { personaNames } from './ui/personas';
 import { StartScreen } from './ui/StartScreen';
 
 type Screen = 'start' | 'rules' | 'game';
@@ -13,10 +14,10 @@ export default function App() {
   const [bots, setBots] = useState(1);
   const [easyMode, setEasyMode] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const [state, dispatch] = useReducer(reducer, undefined, () => createMatch(1, newSeed()));
+  const [state, dispatch] = useReducer(reducer, undefined, () => createMatch(1, newSeed(), personaNames(2)));
 
   const startMatch = () => {
-    dispatch({ type: 'NEW_MATCH', bots, seed: newSeed() });
+    dispatch({ type: 'NEW_MATCH', bots, seed: newSeed(), names: personaNames(bots + 1) });
     setScreen('game');
   };
 
@@ -45,7 +46,7 @@ export default function App() {
         paused={showRules}
         onRules={() => setShowRules(true)}
         onQuit={() => setScreen('start')}
-        onPlayAgain={() => dispatch({ type: 'NEW_MATCH', bots, seed: newSeed() })}
+        onPlayAgain={() => dispatch({ type: 'NEW_MATCH', bots, seed: newSeed(), names: personaNames(bots + 1) })}
       />
       {showRules && <Rules overlay onClose={() => setShowRules(false)} closeLabel="Back to the game" />}
     </>
